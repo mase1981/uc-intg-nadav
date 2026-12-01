@@ -33,6 +33,7 @@ class NADDevice(PollingDevice):
         super().__init__(device_config, poll_interval=poll_interval, **kwargs)
         self._device_config = device_config
         self._connect_lock: asyncio.Lock = asyncio.Lock()
+        self._lifecycle_lock: asyncio.Lock = asyncio.Lock()
         self._client: BluOSClient | ClassicNADClient | None = None
         self._refresh_counter = 0
         self._unreachable_logged = False
@@ -160,6 +161,10 @@ class NADDevice(PollingDevice):
             )
         return ClassicNADClient(self._device_config, self.log_id)
 
+    async def connect(self) -> bool:
+        async with self._lifecycle_lock:
+            return await super().connect()
+
     async def establish_connection(self) -> BluOSClient | ClassicNADClient:
         """Connect to the device. Never raises.
 
@@ -229,11 +234,12 @@ class NADDevice(PollingDevice):
                 self.events.emit(DeviceEvents.DISCONNECTED, self.identifier)
 
     async def disconnect(self) -> None:
-        async with self._connect_lock:
-            if self._client:
-                await self._client.close()
-                self._client = None
-        await super().disconnect()
+        async with self._lifecycle_lock:
+            async with self._connect_lock:
+                if self._client:
+                    await self._client.close()
+                    self._client = None
+            await super().disconnect()
 
     # --------------------------------------------------------- shared commands
     async def turn_on(self) -> bool:
